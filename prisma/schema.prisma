@@ -1,0 +1,628 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model StorageLocation {
+  id                    Int      @id @default(autoincrement())
+  zone_code             String
+  zone_name             String
+  bin_code              String   @unique
+  is_salable            Boolean
+  is_dedicated_outbound Boolean  @default(false)
+  is_active             Boolean  @default(true)
+  description           String?
+  createdAt             DateTime @default(now())
+
+  goodsReceiptItems  GoodsReceiptItem[]
+  inventoryBatches   InventoryBatch[]
+  transferFrom       StockTransfer[]    @relation("TransferFrom")
+  transferTo         StockTransfer[]    @relation("TransferTo")
+  returnOrders       ReturnOrder[]
+  stockOpnameItems   StockOpnameItem[]
+  stockDisposals     StockDisposal[]
+
+  @@index([zone_code, is_salable])
+  @@index([zone_code, is_dedicated_outbound])
+}
+
+model MasterItem {
+  id                 Int      @id @default(autoincrement())
+  item_code          String   @unique
+  item_name          String
+  category           String   @default("LAINNYA") // OBAT | ALKES | KOSMETIKA | LAINNYA
+  drug_class         String   @default("REGULER") // REGULER | PREKURSOR | PSIKOTROPIKA | OOT | NARKOTIKA
+  uom                String
+  default_zone_code  String
+  min_stock          Int      @default(0)
+  max_stock          Int      @default(0)
+  lead_time_days     Int      @default(7)
+  moq                Int      @default(1)
+  pack_size          Int      @default(1)
+  return_window_days Int      @default(90)
+  cost_price         Float    @default(0)
+  sale_price         Float    @default(0)
+  is_active          Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  purchaseOrderItems  PurchaseOrderItem[]
+  goodsReceiptItems   GoodsReceiptItem[]
+  inventoryBatches    InventoryBatch[]
+  stockTransfers      StockTransfer[]
+  outboundAllocations OutboundAllocation[]
+  stockMovements      StockMovement[]
+  returnOrders        ReturnOrder[]
+  itemRequestLines    ItemRequestLine[]
+  stockOpnameItems    StockOpnameItem[]
+  stockDisposals      StockDisposal[]
+  discrepancies       DeliveryDiscrepancy[]
+
+  @@index([is_active, item_name])
+  @@index([category, drug_class])
+}
+
+model Contact {
+  id           Int      @id @default(autoincrement())
+  contact_code String   @unique
+  name         String
+  type         String   // SUPPLIER | CUSTOMER | EXPEDITION
+  email        String?
+  phone        String?
+  address      String?
+  pic_name     String?
+  is_active    Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  purchaseOrders PurchaseOrder[]
+  itemRequests   ItemRequest[]
+  outboundOrders OutboundOrder[]
+  returnOrders   ReturnOrder[]
+  licenses       ContactLicense[]
+
+  @@index([type, is_active, name])
+}
+
+model PurchaseOrder {
+  id              Int       @id @default(autoincrement())
+  po_number       String    @unique
+  po_type         String    @default("REGULER") // REGULER | PREKURSOR | PSIKOTROPIKA | OOT | NARKOTIKA | ALKES | MIXED
+  contact_id      Int?
+  vendor_name     String
+  order_date      DateTime
+  expected_date   DateTime?
+  payment_terms   String?
+  status          String    @default("OPEN")
+  approval_status String    @default("APPROVED") // PENDING_APPROVAL | APPROVED | REJECTED
+  approved_by     String?
+  approved_at     DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+
+  contact       Contact?            @relation(fields: [contact_id], references: [id])
+  items         PurchaseOrderItem[]
+  sps           PurchaseOrderSP[]
+  goodsReceipts GoodsReceipt[]
+
+  @@index([status, approval_status, order_date])
+  @@index([createdAt])
+  @@index([contact_id])
+}
+
+model PurchaseOrderSP {
+  id        Int      @id @default(autoincrement())
+  po_id     Int
+  sp_number String   @unique
+  sp_type   String   // REGULER | PREKURSOR | PSIKOTROPIKA | OOT | NARKOTIKA | ALKES
+  createdAt DateTime @default(now())
+
+  po    PurchaseOrder       @relation(fields: [po_id], references: [id], onDelete: Cascade)
+  items PurchaseOrderItem[]
+
+  @@index([po_id])
+  @@index([sp_type])
+}
+
+model PurchaseOrderItem {
+  id           Int   @id @default(autoincrement())
+  po_id        Int
+  sp_id        Int?
+  item_id      Int
+  qty_ordered  Int
+  qty_received Int   @default(0)
+  unit_price   Float @default(0)
+
+  po   PurchaseOrder    @relation(fields: [po_id], references: [id])
+  sp   PurchaseOrderSP? @relation(fields: [sp_id], references: [id], onDelete: SetNull)
+  item MasterItem       @relation(fields: [item_id], references: [id])
+
+  @@index([po_id])
+  @@index([sp_id])
+  @@index([item_id])
+}
+
+model GoodsReceipt {
+  id            Int      @id @default(autoincrement())
+  grn_number    String   @unique
+  po_id         Int
+  received_date DateTime
+  received_by   String
+  vendor_sj_no  String?
+  arrival_temp  String?
+  packaging_ok  Boolean  @default(true)
+  coa_attached  Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  po    PurchaseOrder      @relation(fields: [po_id], references: [id])
+  items GoodsReceiptItem[]
+
+  @@index([po_id])
+  @@index([createdAt])
+  @@index([received_date])
+}
+
+model GoodsReceiptItem {
+  id           Int      @id @default(autoincrement())
+  grn_id       Int
+  item_id      Int
+  location_id  Int
+  batch_number String
+  expired_date DateTime
+  qty_received Int
+
+  grn      GoodsReceipt    @relation(fields: [grn_id], references: [id])
+  item     MasterItem      @relation(fields: [item_id], references: [id])
+  location StorageLocation @relation(fields: [location_id], references: [id])
+
+  @@index([grn_id])
+  @@index([item_id])
+  @@index([location_id])
+}
+
+model InventoryBatch {
+  id            Int      @id @default(autoincrement())
+  item_id       Int
+  location_id   Int
+  batch_number  String
+  expired_date  DateTime
+  qty_physical  Int      @default(0)
+  qty_reserved  Int      @default(0)
+  qty_available Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  item     MasterItem      @relation(fields: [item_id], references: [id])
+  location StorageLocation @relation(fields: [location_id], references: [id])
+
+  outboundAllocations OutboundAllocation[]
+  stockOpnameItems    StockOpnameItem[]
+
+  @@unique([item_id, location_id, batch_number, expired_date])
+  @@index([item_id, qty_physical])
+  @@index([location_id, qty_physical])
+  @@index([expired_date, qty_available])
+}
+
+model StockTransfer {
+  id               Int       @id @default(autoincrement())
+  transfer_number  String    @unique
+  item_id          Int
+  batch_number     String
+  expired_date     DateTime
+  from_location_id Int
+  to_location_id   Int
+  qty              Int
+  reason           String
+  transferred_by   String
+  status           String    @default("APPROVED") // PENDING_APPROVAL | APPROVED | REJECTED
+  approved_by      String?
+  approved_by_role String?
+  approved_at      DateTime?
+  rejection_reason String?
+  createdAt        DateTime  @default(now())
+
+  item         MasterItem      @relation(fields: [item_id], references: [id])
+  fromLocation StorageLocation @relation("TransferFrom", fields: [from_location_id], references: [id])
+  toLocation   StorageLocation @relation("TransferTo", fields: [to_location_id], references: [id])
+
+  @@index([status, createdAt])
+  @@index([item_id])
+  @@index([from_location_id])
+  @@index([to_location_id])
+}
+
+model OutboundOrder {
+  id               Int       @id @default(autoincrement())
+  do_number        String    @unique
+  contact_id       Int?
+  customer_name    String
+  destination      String
+  order_date       DateTime
+  status           String    @default("ALLOCATED") // ALLOCATED | PICKING | PACKED | SHIPPED | CANCELLED
+  source_zone_code String?
+  picked_by        String?
+  picked_at        DateTime?
+  packed_by        String?
+  packed_at        DateTime?
+  shipment_id      Int?
+  createdAt        DateTime  @default(now())
+
+  contact              Contact?             @relation(fields: [contact_id], references: [id])
+  allocations          OutboundAllocation[]
+  shipments            Shipment[]
+  consolidatedShipment Shipment?            @relation("ConsolidatedDOs", fields: [shipment_id], references: [id])
+
+  @@index([status, order_date])
+  @@index([createdAt])
+  @@index([contact_id])
+  @@index([shipment_id])
+}
+
+model OutboundAllocation {
+  id                 Int      @id @default(autoincrement())
+  outbound_id        Int
+  inventory_batch_id Int
+  item_id            Int
+  bin_code           String
+  batch_number       String
+  expired_date       DateTime
+  qty_allocated      Int
+
+  outbound       OutboundOrder  @relation(fields: [outbound_id], references: [id])
+  inventoryBatch InventoryBatch @relation(fields: [inventory_batch_id], references: [id])
+  item           MasterItem     @relation(fields: [item_id], references: [id])
+
+  @@index([outbound_id])
+  @@index([inventory_batch_id])
+  @@index([item_id])
+}
+
+model Shipment {
+  id              Int       @id @default(autoincrement())
+  shipment_number String    @unique
+  outbound_id     Int
+  courier_name    String
+  tracking_number String
+  total_colli     Int
+  total_weight_kg Decimal
+  status          String    @default("SHIPPED") // SHIPPED | DELIVERED | DELIVERED_WITH_ISSUE
+  dispatch_temp   String?
+  arrival_temp    String?
+  shipping_cost   Float     @default(0)
+  shipped_at      DateTime  @default(now())
+  delivered_at    DateTime?
+  received_by     String?
+  delivery_notes  String?
+
+  outbound           OutboundOrder         @relation(fields: [outbound_id], references: [id])
+  consolidatedOrders OutboundOrder[]       @relation("ConsolidatedDOs")
+  discrepancies      DeliveryDiscrepancy[]
+
+  @@index([status, shipped_at])
+  @@index([outbound_id])
+}
+
+model DeliveryDiscrepancy {
+  id                 Int       @id @default(autoincrement())
+  discrepancy_number String    @unique
+  shipment_id        Int
+  outbound_id        Int?
+  item_id            Int
+  batch_number       String
+  expired_date       DateTime
+  discrepancy_type   String    // SHORTAGE | OVERAGE | DAMAGED
+  qty_shipped        Int
+  qty_received       Int
+  qty_discrepancy    Int
+  notes              String
+  status             String    @default("OPEN") // OPEN | PENDING_APJ | RESOLVED
+  resolution_type    String?   // RETURN_CLINIC_23A | CLAIM_AND_RESEND_REQ | OVERAGE_CREATE_REQ | OVERAGE_RETURNED | QUARANTINE_27B | DISPOSED_AT_OUTLET
+  create_replacement Boolean   @default(false)
+  resolution_notes   String?
+  linked_doc_type    String?   // RETURN_CLINIC | ITEM_REQUEST | QUARANTINE_BIN | OVERAGE_RETURNED | DISPOSED_OUTLET
+  linked_doc_number  String?
+  reported_by        String
+  kg_approved_by     String?
+  kg_approved_at     DateTime?
+  apj_approved_by    String?
+  apj_approved_at    DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  shipment Shipment   @relation(fields: [shipment_id], references: [id])
+  item     MasterItem @relation(fields: [item_id], references: [id])
+
+  @@index([shipment_id])
+  @@index([status, createdAt])
+  @@index([discrepancy_type, createdAt])
+  @@index([item_id])
+}
+
+model StockDisposal {
+  id              Int       @id @default(autoincrement())
+  disposal_number String    @unique
+  item_id         Int
+  location_id     Int
+  batch_number    String
+  expired_date    DateTime
+  qty             Int
+  reason          String
+  status          String    @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED | REJECTED
+  requested_by    String
+  approved_by     String?
+  approved_at     DateTime?
+  createdAt       DateTime  @default(now())
+
+  item     MasterItem      @relation(fields: [item_id], references: [id])
+  location StorageLocation @relation(fields: [location_id], references: [id])
+
+  @@index([status, createdAt])
+  @@index([item_id])
+  @@index([location_id])
+}
+
+model StockMovement {
+  id             Int      @id @default(autoincrement())
+  item_id        Int
+  bin_code       String
+  batch_number   String
+  expired_date   DateTime
+  movement_type  String
+  reference_no   String
+  qty_change     Int
+  balance_after  Int
+  actor_user_id  Int?
+  actor_username String?
+  actor_name     String?
+  actor_role     String?
+  createdAt      DateTime @default(now())
+
+  item      MasterItem @relation(fields: [item_id], references: [id])
+  actorUser User?      @relation(fields: [actor_user_id], references: [id], onDelete: SetNull)
+
+  @@index([item_id, createdAt, id])
+  @@index([movement_type, createdAt])
+  @@index([createdAt, id])
+  @@index([actor_user_id])
+}
+
+model ReturnOrder {
+  id            Int      @id @default(autoincrement())
+  return_number String   @unique
+  return_type   String   // VENDOR (From WH) | CLINIC (To WH)
+  contact_id    Int?
+  partner_name  String
+  reference_doc String?
+  item_id       Int
+  location_id   Int
+  batch_number  String
+  expired_date  DateTime
+  qty           Int
+  reason        String
+  status        String   @default("COMPLETED")
+  processed_by  String
+  createdAt     DateTime @default(now())
+
+  contact  Contact?        @relation(fields: [contact_id], references: [id])
+  item     MasterItem      @relation(fields: [item_id], references: [id])
+  location StorageLocation @relation(fields: [location_id], references: [id])
+
+  @@index([return_type, createdAt])
+  @@index([contact_id])
+  @@index([item_id])
+  @@index([location_id])
+}
+
+model ItemRequest {
+  id                      Int       @id @default(autoincrement())
+  request_number          String    @unique
+  contact_id              Int?
+  requester_name          String
+  destination             String
+  priority                String    @default("NORMAL") // NORMAL | URGENT
+  status                  String    @default("OPEN")   // OPEN | PROCESSED
+  source_zone_code        String?
+  do_number               String?
+  notes                   String?
+  requested_delivery_date DateTime?
+  parent_request_id       Int?
+  request_date            DateTime  @default(now())
+  createdAt               DateTime  @default(now())
+
+  contact Contact?          @relation(fields: [contact_id], references: [id])
+  items   ItemRequestLine[]
+
+  @@index([status, createdAt])
+  @@index([status, request_date])
+  @@index([contact_id])
+  @@index([do_number])
+}
+
+model ItemRequestLine {
+  id            Int @id @default(autoincrement())
+  request_id    Int
+  item_id       Int
+  qty_requested Int
+  qty_fulfilled Int @default(0)
+
+  request ItemRequest @relation(fields: [request_id], references: [id])
+  item    MasterItem  @relation(fields: [item_id], references: [id])
+
+  @@index([request_id])
+  @@index([item_id])
+}
+
+model DocCounter {
+  key   String @id
+  value Int    @default(0)
+}
+
+model ContactLicense {
+  id              Int       @id @default(autoincrement())
+  contact_id      Int
+  license_type    String
+  license_number  String
+  issued_date     DateTime?
+  expiry_date     DateTime
+  renewal_status  String    @default("NONE") // NONE | IN_RENEWAL
+  renewal_ref_no  String?
+  grace_until     DateTime?
+  attachment_name String?
+  attachment_data String?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  contact Contact @relation(fields: [contact_id], references: [id], onDelete: Cascade)
+
+  @@index([contact_id, expiry_date])
+  @@index([expiry_date])
+}
+
+model WarehouseConfig {
+  id                         Int       @id @default(1)
+  company_name               String    @default("WAREHOUSE MONITORING — PHARMACEUTICAL DISTRIBUTION")
+  address                    String    @default("Jl. Industri Kesehatan No. 88, Kawasan Pergudangan, Kota Contoh 15000")
+  city                       String    @default("Tangerang")
+  izin_pbf                   String    @default("")
+  izin_pbf_expiry            DateTime?
+  izin_pak                   String    @default("")
+  izin_pak_expiry            DateTime?
+  cdob_ccp                   String    @default("")
+  cdob_ccp_expiry            DateTime?
+  cdob_ccp_active            Boolean   @default(true)
+  cdob_lainnya               String    @default("")
+  cdob_lainnya_expiry        DateTime?
+  cdakb_number               String    @default("")
+  cdakb_expiry               DateTime?
+  cdakb_active               Boolean   @default(true)
+  apj_name                   String    @default("apt. Budi Santoso, S.Farm")
+  apj_stra                   String    @default("")
+  apj_stra_expiry            DateTime?
+  apj_sipa                   String    @default("188/SIPA/DPMPTSP/04/VIII/2024")
+  apj_sipa_expiry            DateTime?
+  pjt_alkes_name             String    @default("")
+  pjt_alkes_sip              String    @default("")
+  pjt_alkes_sipa_expiry      DateTime?
+  pjt_alkes_stra             String    @default("")
+  pjt_alkes_stra_expiry      DateTime?
+  license_alert_days         Int       @default(60)
+  block_expired_license_tx   Boolean   @default(true)
+  min_ed_months_receive      Int       @default(6)
+  block_short_ed_receive     Boolean   @default(true)
+  min_ed_months_outbound     Int       @default(3)
+  default_return_window_days Int       @default(90)
+  opname_interval_days       Int       @default(14)
+  cycle_count_enabled        Boolean   @default(true)
+  cycle_count_schedule       String    @default("TWICE_09_18") // ONCE_09 | ONCE_18 | TWICE_09_18
+  cycle_count_blind          Boolean   @default(true)
+  updatedAt                  DateTime  @updatedAt
+}
+
+model StockOpname {
+  id              Int       @id @default(autoincrement())
+  opname_number   String    @unique
+  count_mode      String    @default("PERIODIC") // PERIODIC | CYCLE_COUNT
+  schedule_slot   String?   // 09:00 | 18:00 | null
+  scheduled_date  DateTime  @default(now())
+  scope_type      String    @default("ALL") // ALL | ZONE | ITEMS
+  scope_zone_code String?
+  is_blind_count  Boolean   @default(true)
+  status          String    @default("COUNTING") // COUNTING | COUNTED | POSTED | CANCELLED
+  notes           String?
+  counted_by      String?
+  counted_at      DateTime?
+  posted_by       String?
+  posted_at       DateTime?
+  created_by      String
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  items StockOpnameItem[]
+
+  @@index([status, count_mode, scheduled_date])
+  @@index([createdAt])
+}
+
+model StockOpnameItem {
+  id                 Int      @id @default(autoincrement())
+  opname_id          Int
+  inventory_batch_id Int
+  item_id            Int
+  location_id        Int
+  bin_code           String
+  batch_number       String
+  expired_date       DateTime
+  qty_system         Int
+  qty_reserved       Int      @default(0)
+  qty_counted        Int?
+  variance           Int      @default(0)
+  variance_reason    String?
+  audit_notes        String?
+
+  opname         StockOpname     @relation(fields: [opname_id], references: [id], onDelete: Cascade)
+  inventoryBatch InventoryBatch  @relation(fields: [inventory_batch_id], references: [id])
+  item           MasterItem      @relation(fields: [item_id], references: [id])
+  location       StorageLocation @relation(fields: [location_id], references: [id])
+
+  @@unique([opname_id, inventory_batch_id])
+  @@index([opname_id])
+  @@index([item_id])
+  @@index([location_id])
+}
+
+model RoleDefinition {
+  id              Int      @id @default(autoincrement())
+  code            String   @unique
+  name            String
+  description     String   @default("")
+  permissions     String   // JSON string array of PermissionKey
+  default_modules String   // JSON string array of ModuleKey
+  module_actions  String?  // JSON object Record<ModuleKey, ModuleActionKey[]>
+  is_system       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model User {
+  id              Int       @id @default(autoincrement())
+  username        String    @unique
+  full_name       String
+  role            String    @default("STAFF_GUDANG") // ADMIN | APJ | KEPALA_GUDANG | STAFF_GUDANG
+  allowed_modules String?   // JSON string array of ModuleKey; null = ROLE_DEFAULT_MODULES[role]
+  module_actions  String?   // JSON object Record<ModuleKey, ModuleActionKey[]>; null = inherit RoleDefinition
+  password_hash   String
+  is_active       Boolean   @default(true)
+  last_login_at   DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  auditLogs      AuditLog[]
+  stockMovements StockMovement[]
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  user_id     Int?
+  username    String
+  user_name   String
+  user_role   String
+  action      String
+  entity_type String
+  entity_id   String?
+  summary     String
+  before_data String?
+  after_data  String?
+  createdAt   DateTime @default(now())
+
+  user User? @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([createdAt, id])
+  @@index([action, createdAt])
+  @@index([entity_type, createdAt])
+  @@index([user_id])
+  @@index([username])
+}
